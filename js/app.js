@@ -45,7 +45,9 @@ async function put(col, id, data) {
 }
 async function monthSheets(m) {
   if (!db) return Object.keys(localStorage).filter(k => k.startsWith(`sheets/${m}`)).map(k => JSON.parse(localStorage.getItem(k)));
-  const q = await db.collection("sheets").where("date", ">=", m + "-01").where("date", "<=", m + "-31").get();
+  const [year, month] = m.split("-").map(Number);
+  const lastDay = new Date(year, month, 0).getDate();
+  const q = await db.collection("sheets").where("date", ">=", m + "-01").where("date", "<=", `${m}-${String(lastDay).padStart(2, "0")}`).get();
   return q.docs.map(d => d.data());
 }
 
@@ -69,14 +71,15 @@ const sheetId = () => `${$("date").value}_${$("staff").value.replace(/\//g, "-")
 let cash = {};
 
 async function openSheet() {
+  if (!$("date").value || !$("staff").value) return;
   $("save").disabled = true;
   const id = sheetId(), saved = await get("sheets", id);
   if (id !== sheetId()) return;
   rows = saved ? saved.items : products.map(p => ({ name: p.name, rate: num(p.rate), size: num(p.size) }));
   cash = saved ? saved.cash : {};
   $("sheet").innerHTML = `<thead><tr><th>Product</th><th>Rate</th>${Object.values(IN).map(h => `<th>${h}</th>`).join("")}<th>Sales pcs</th><th>Amount</th></tr></thead><tbody>${rows.map((r, i) =>
-    `<tr><td>${esc(r.name)}</td><td>${r.rate}</td>${Object.keys(IN).map(k => `<td><input type="number" min="0" data-i="${i}" data-k="${k}" value="${esc(r[k] ?? "")}" aria-label="${esc(r.name)} ${IN[k]}"></td>`).join("")}<td id="s${i}"></td><td id="a${i}"></td></tr>`).join("")}</tbody>`;
-  $("cash").innerHTML = Object.entries(CASH).map(([k, l]) => `<label class="col-6 col-md-2">${l}<input type="number" min="0" class="form-control" data-c="${k}" value="${esc(cash[k] ?? "")}"></label>`).join("");
+    `<tr><td>${esc(r.name)}</td><td>${r.rate}</td>${Object.keys(IN).map(k => `<td><input type="number" min="0" step="1" inputmode="decimal" data-i="${i}" data-k="${k}" value="${esc(r[k] ?? "")}" aria-label="${esc(r.name)} ${IN[k]}"></td>`).join("")}<td id="s${i}"></td><td id="a${i}"></td></tr>`).join("")}</tbody>`;
+  $("cash").innerHTML = Object.entries(CASH).map(([k, l]) => `<label class="col-6 col-md-2">${l}<input type="number" min="0" step="0.01" inputmode="decimal" class="form-control" data-c="${k}" value="${esc(cash[k] ?? "")}"></label>`).join("");
   update();
   $("save").disabled = false;
 }
@@ -92,9 +95,12 @@ $("entry").addEventListener("input", e => {
   update();
 });
 $("save").onclick = async () => {
+  if (!$("date").value || !$("staff").value) return alert("Date ar staff lagbe.");
   const [mdo, dsr] = $("staff").value.split(" / ");
+  $("save").disabled = true;
   try { await put("sheets", sheetId(), { date: $("date").value, mdo, dsr, items: rows, cash }); alert("Saved"); }
   catch (e) { alert("Save hoyni: " + e.message); }
+  finally { $("save").disabled = false; }
 };
 
 /* report */
@@ -116,8 +122,14 @@ $("load").onclick = async () => {
 /* setup */
 const staffOptions = () => $("staff").innerHTML = people.map(p => `<option>${esc(p.mdo)} / ${esc(p.dsr)}</option>`).join("");
 $("saveSetup").onclick = async () => {
-  products = parse($("products").value, ["name", "rate", "size"]);
-  people = parse($("people").value, ["mdo", "dsr"]);
+  const parsedProducts = parse($("products").value, ["name", "rate", "size"]).filter(p => p.name);
+  const parsedPeople = parse($("people").value, ["mdo", "dsr"]).filter(p => p.mdo && p.dsr);
+  if (!parsedProducts.length) return alert("At least ekta product add korun.");
+  if (!parsedPeople.length) return alert("At least ekta MDO / DSR pair add korun.");
+  const invalidProduct = parsedProducts.find(p => !Number.isFinite(num(p.rate)) || num(p.rate) <= 0 || !Number.isFinite(num(p.size)) || num(p.size) <= 0);
+  if (invalidProduct) return alert(`Invalid product line: ${invalidProduct.name}`);
+  products = parsedProducts.map(p => ({ name: p.name, rate: num(p.rate), size: num(p.size) }));
+  people = parsedPeople;
   try { await put("settings", "main", { products: $("products").value, people: $("people").value }); }
   catch (e) { return alert("Save hoyni: " + e.message); }
   staffOptions(); await openSheet(); alert("Saved");
